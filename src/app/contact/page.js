@@ -11,6 +11,9 @@ export default function Contact() {
     message: "",
   });
   const [submitted, setSubmitted] = useState(false);
+  const [submittedInfo, setSubmittedInfo] = useState({ name: "", email: "" });
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
 
   const handleInputChange = (e) => {
     const { id, value } = e.target;
@@ -21,9 +24,36 @@ export default function Contact() {
     }));
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    setSubmitted(true);
+    setIsSubmitting(true);
+    setSubmitError("");
+
+    try {
+      const res = await fetch("/api/inquiries", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(formData),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        setSubmitError(data.error || "Unable to submit your inquiry. Please try again.");
+        return;
+      }
+
+      setSubmittedInfo({ name: formData.name, email: formData.email });
+      setFormData({ name: "", email: "", phone: "", message: "" });
+      setSubmitted(true);
+    } catch (err) {
+      console.error("Error submitting inquiry:", err);
+      setSubmitError("Network error while submitting your inquiry. Please try again.");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -127,7 +157,7 @@ export default function Contact() {
                     </svg>
                   </div>
                   <h3 style={{ marginBottom: "12px", fontWeight: 500 }}>Inquiry Submitted</h3>
-                  <p style={{ marginBottom: "24px" }}>Thank you, {formData.name}. Our technical team will reach out to you at {formData.email} within 24 hours.</p>
+                  <p style={{ marginBottom: "24px" }}>Thank you, {submittedInfo.name}. Our technical team will reach out to you at {submittedInfo.email} within 24 hours.</p>
                   <button className="btn btn-primary" onClick={() => setSubmitted(false)}>Submit Another Inquiry</button>
                 </div>
               ) : (
@@ -181,7 +211,35 @@ export default function Contact() {
                         required
                       ></textarea>
                     </div>
-                    <button type="submit" className="btn btn-primary" style={{ width: "100%", marginTop: "var(--space-2)" }}>Submit Project Inquiry</button>
+                    {submitError && (
+                      <div
+                        role="alert"
+                        style={{
+                          backgroundColor: "rgba(207, 69, 0, 0.08)",
+                          border: "1px solid var(--signal-orange)",
+                          color: "var(--signal-orange)",
+                          padding: "10px 14px",
+                          borderRadius: "10px",
+                          fontSize: "0.875rem",
+                          marginBottom: "var(--space-2)",
+                        }}
+                      >
+                        {submitError}
+                      </div>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={isSubmitting}
+                      className="btn btn-primary"
+                      style={{
+                        width: "100%",
+                        marginTop: "var(--space-2)",
+                        opacity: isSubmitting ? 0.7 : 1,
+                        cursor: isSubmitting ? "not-allowed" : "pointer",
+                      }}
+                    >
+                      {isSubmitting ? "Submitting Inquiry..." : "Submit Project Inquiry"}
+                    </button>
                   </form>
                 </div>
               )}

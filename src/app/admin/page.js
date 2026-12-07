@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 
 export default function AdminPortal() {
@@ -13,7 +13,21 @@ export default function AdminPortal() {
 
   // Visitor analytics state
   const [visitorCount, setVisitorCount] = useState(null);
+  const [visitorStats, setVisitorStats] = useState({
+    today: 0,
+    daily7: [],
+    daily30: [],
+    summary: { last7DaysTotal: 0, last30DaysTotal: 0, peak7: null, peak30: null },
+  });
+  const [trafficRange, setTrafficRange] = useState("7d");
   const [isLoadingStats, setIsLoadingStats] = useState(false);
+
+  // Inquiries state
+  const [inquiries, setInquiries] = useState([]);
+  const [isLoadingInquiries, setIsLoadingInquiries] = useState(false);
+  const [inquiryFilter, setInquiryFilter] = useState("all");
+  const [inquirySuccessMsg, setInquirySuccessMsg] = useState("");
+  const [inquiryErrorMsg, setInquiryErrorMsg] = useState("");
 
   // Products state
   const [products, setProducts] = useState([]);
@@ -85,6 +99,17 @@ export default function AdminPortal() {
       if (res.ok) {
         const data = await res.json();
         setVisitorCount(data.count);
+        setVisitorStats({
+          today: data.today ?? 0,
+          daily7: Array.isArray(data.daily7) ? data.daily7 : [],
+          daily30: Array.isArray(data.daily30) ? data.daily30 : [],
+          summary: data.summary || {
+            last7DaysTotal: 0,
+            last30DaysTotal: 0,
+            peak7: null,
+            peak30: null,
+          },
+        });
       }
     } catch (err) {
       console.error("Error fetching stats:", err);
@@ -92,6 +117,27 @@ export default function AdminPortal() {
       setIsLoadingStats(false);
     }
   };
+
+  const fetchInquiries = useCallback(async () => {
+    setIsLoadingInquiries(true);
+    try {
+      const token = localStorage.getItem("lg_admin_auth");
+      const res = await fetch("/api/inquiries", {
+        headers: {
+          "Authorization": `Basic ${token}`,
+          "Content-Type": "application/json",
+        },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setInquiries(Array.isArray(data) ? data : []);
+      }
+    } catch (err) {
+      console.error("Error fetching inquiries:", err);
+    } finally {
+      setIsLoadingInquiries(false);
+    }
+  }, []);
 
   const fetchProducts = async () => {
     setIsLoadingProducts(true);
@@ -157,10 +203,11 @@ export default function AdminPortal() {
         fetchStats();
         fetchProducts();
         fetchGallery();
+        fetchInquiries();
       }, 0);
       return () => clearTimeout(timer);
     }
-  }, [isLoggedIn]);
+  }, [isLoggedIn, fetchInquiries]);
 
   // Drag and Drop Handlers
   const handleDragStart = (e, index, type) => {
@@ -534,6 +581,96 @@ export default function AdminPortal() {
     }
   };
 
+  // Inquiry Actions
+  const handleUpdateInquiryStatus = async (id, status) => {
+    setInquiryErrorMsg("");
+    setInquirySuccessMsg("");
+    try {
+      const res = await fetch("/api/inquiries", {
+        method: "PUT",
+        headers: getHeaders(),
+        body: JSON.stringify({ id, status }),
+      });
+
+      if (res.ok) {
+        setInquiries((prev) =>
+          prev.map((item) => (item.id === id ? { ...item, status } : item))
+        );
+        setInquirySuccessMsg(`Inquiry marked as ${status}.`);
+      } else {
+        const errData = await res.json();
+        setInquiryErrorMsg(errData.error || "Failed to update inquiry status");
+      }
+    } catch (err) {
+      console.error("Update inquiry status error:", err);
+      setInquiryErrorMsg("An error occurred while updating the inquiry.");
+    }
+  };
+
+  const handleDeleteInquiry = async (id) => {
+    if (!confirm("Are you sure you want to delete this customer inquiry?")) return;
+    setInquiryErrorMsg("");
+    setInquirySuccessMsg("");
+    try {
+      const res = await fetch(`/api/inquiries?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        headers: getHeaders(),
+      });
+
+      if (res.ok) {
+        setInquiries((prev) => prev.filter((item) => item.id !== id));
+        setInquirySuccessMsg("Inquiry deleted.");
+      } else {
+        const errData = await res.json();
+        setInquiryErrorMsg(errData.error || "Failed to delete inquiry");
+      }
+    } catch (err) {
+      console.error("Delete inquiry error:", err);
+      setInquiryErrorMsg("An error occurred while deleting the inquiry.");
+    }
+  };
+
+  const formatShortDate = (dateStr) => {
+    if (!dateStr) return "";
+    const dt = new Date(`${dateStr}T00:00:00Z`);
+    return dt.toLocaleDateString("en-IN", {
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    });
+  };
+
+  const formatWeekday = (dateStr) => {
+    if (!dateStr) return "";
+    const dt = new Date(`${dateStr}T00:00:00Z`);
+    return dt.toLocaleDateString("en-IN", {
+      weekday: "short",
+      timeZone: "UTC",
+    });
+  };
+
+  const formatDateTimeIST = (isoStr) => {
+    if (!isoStr) return "—";
+    return new Date(isoStr).toLocaleString("en-IN", {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone: "Asia/Kolkata",
+    });
+  };
+
+  const newInquiryCount = inquiries.filter((i) => i.status === "new").length;
+  const filteredInquiries =
+    inquiryFilter === "all"
+      ? inquiries
+      : inquiries.filter((i) => i.status === inquiryFilter);
+
+  const activeSeries =
+    trafficRange === "7d" ? visitorStats.daily7 : visitorStats.daily30;
+  const maxSeriesCount = Math.max(
+    1,
+    ...activeSeries.map((entry) => entry.count || 0)
+  );
+
   if (!isMounted) return null;
 
   // Render Login screen
@@ -711,6 +848,7 @@ export default function AdminPortal() {
         <div
           style={{
             display: "flex",
+            flexWrap: "wrap",
             gap: "8px",
             borderBottom: "1.5px solid rgba(20, 20, 19, 0.06)",
             marginBottom: "32px",
@@ -733,6 +871,41 @@ export default function AdminPortal() {
             }}
           >
             Analytics &amp; Stats
+          </button>
+          <button
+            onClick={() => setActiveTab("inquiries")}
+            style={{
+              padding: "12px 24px",
+              fontWeight: 700,
+              fontSize: "0.9375rem",
+              fontFamily: "var(--font-primary)",
+              border: "none",
+              background: "none",
+              cursor: "pointer",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "8px",
+              color: activeTab === "inquiries" ? "var(--signal-orange)" : "var(--slate-gray)",
+              borderBottom: activeTab === "inquiries" ? "2.5px solid var(--signal-orange)" : "2.5px solid transparent",
+              transition: "all 0.2s ease",
+            }}
+          >
+            <span>Inquiries ({inquiries.length})</span>
+            {newInquiryCount > 0 && (
+              <span
+                style={{
+                  backgroundColor: "var(--signal-orange)",
+                  color: "var(--white)",
+                  fontSize: "0.7rem",
+                  fontWeight: 700,
+                  padding: "2px 7px",
+                  borderRadius: "999px",
+                  lineHeight: 1.3,
+                }}
+              >
+                {newInquiryCount} new
+              </span>
+            )}
           </button>
           <button
             onClick={() => setActiveTab("products")}
@@ -772,66 +945,345 @@ export default function AdminPortal() {
 
         {/* TAB 1: ANALYTICS & STATS */}
         {activeTab === "stats" && (
-          <div style={{ animation: "fadeIn 0.3s ease-in-out" }}>
+          <div style={{ animation: "fadeIn 0.3s ease-in-out", display: "flex", flexDirection: "column", gap: "24px" }}>
+            {/* KPI Summary Row */}
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+                gap: "16px",
+              }}
+            >
+              <div
+                style={{
+                  backgroundColor: "var(--lifted-cream)",
+                  padding: "24px",
+                  borderRadius: "20px",
+                  border: "1px solid rgba(20, 20, 19, 0.08)",
+                  boxShadow: "var(--shadow-level-1)",
+                }}
+              >
+                <div style={{ fontSize: "0.75rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--slate-gray)" }}>
+                  All-Time Visitors
+                </div>
+                <div style={{ fontSize: "2.5rem", fontWeight: 700, color: "var(--ink-black)", lineHeight: 1.1, marginTop: "8px" }}>
+                  {isLoadingStats ? "…" : visitorCount !== null ? visitorCount : "—"}
+                </div>
+                <div style={{ fontSize: "0.8125rem", color: "var(--slate-gray)", marginTop: "6px" }}>
+                  Unique browser sessions
+                </div>
+              </div>
+
+              <div
+                style={{
+                  backgroundColor: "var(--lifted-cream)",
+                  padding: "24px",
+                  borderRadius: "20px",
+                  border: "1px solid rgba(20, 20, 19, 0.08)",
+                  boxShadow: "var(--shadow-level-1)",
+                }}
+              >
+                <div style={{ fontSize: "0.75rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--signal-orange)" }}>
+                  Today (IST)
+                </div>
+                <div style={{ fontSize: "2.5rem", fontWeight: 700, color: "var(--ink-black)", lineHeight: 1.1, marginTop: "8px" }}>
+                  {isLoadingStats ? "…" : visitorStats.today}
+                </div>
+                <div style={{ fontSize: "0.8125rem", color: "var(--slate-gray)", marginTop: "6px" }}>
+                  Sessions recorded today
+                </div>
+              </div>
+
+              <div
+                style={{
+                  backgroundColor: "var(--lifted-cream)",
+                  padding: "24px",
+                  borderRadius: "20px",
+                  border: "1px solid rgba(20, 20, 19, 0.08)",
+                  boxShadow: "var(--shadow-level-1)",
+                }}
+              >
+                <div style={{ fontSize: "0.75rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--slate-gray)" }}>
+                  Last 7 Days
+                </div>
+                <div style={{ fontSize: "2.5rem", fontWeight: 700, color: "var(--ink-black)", lineHeight: 1.1, marginTop: "8px" }}>
+                  {isLoadingStats ? "…" : visitorStats.summary?.last7DaysTotal ?? 0}
+                </div>
+                <div style={{ fontSize: "0.8125rem", color: "var(--slate-gray)", marginTop: "6px" }}>
+                  {visitorStats.summary?.peak7?.date
+                    ? `Peak: ${visitorStats.summary.peak7.count} on ${formatShortDate(visitorStats.summary.peak7.date)}`
+                    : "Daily tracked total"}
+                </div>
+              </div>
+
+              <div
+                style={{
+                  backgroundColor: "var(--lifted-cream)",
+                  padding: "24px",
+                  borderRadius: "20px",
+                  border: "1px solid rgba(20, 20, 19, 0.08)",
+                  boxShadow: "var(--shadow-level-1)",
+                }}
+              >
+                <div style={{ fontSize: "0.75rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--slate-gray)" }}>
+                  Last 30 Days (1 Month)
+                </div>
+                <div style={{ fontSize: "2.5rem", fontWeight: 700, color: "var(--ink-black)", lineHeight: 1.1, marginTop: "8px" }}>
+                  {isLoadingStats ? "…" : visitorStats.summary?.last30DaysTotal ?? 0}
+                </div>
+                <div style={{ fontSize: "0.8125rem", color: "var(--slate-gray)", marginTop: "6px" }}>
+                  {visitorStats.summary?.peak30?.date
+                    ? `Peak: ${visitorStats.summary.peak30.count} on ${formatShortDate(visitorStats.summary.peak30.date)}`
+                    : "30-day rolling total"}
+                </div>
+              </div>
+            </div>
+
+            {/* Daily Visitor Traffic Card (7-day & 1-month) */}
             <div
               style={{
                 backgroundColor: "var(--lifted-cream)",
-                padding: "32px",
+                padding: "28px",
                 borderRadius: "20px",
                 border: "1px solid rgba(20, 20, 19, 0.08)",
                 boxShadow: "var(--shadow-level-1)",
-                maxWidth: "600px",
               }}
             >
-              <h3 style={{ fontSize: "1.25rem", fontWeight: 700, color: "var(--ink-black)", marginBottom: "16px" }}>
-                Website Traffic Analytics
-              </h3>
-              
-              {isLoadingStats ? (
-                <p style={{ color: "var(--slate-gray)" }}>Loading traffic data...</p>
-              ) : (
-                <div style={{ display: "flex", alignItems: "center", gap: "24px" }}>
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: "12px",
+                  marginBottom: "24px",
+                }}
+              >
+                <div>
+                  <h3 style={{ fontSize: "1.25rem", fontWeight: 700, color: "var(--ink-black)", margin: 0 }}>
+                    Daily Visitor Traffic
+                  </h3>
+                  <p style={{ fontSize: "0.875rem", color: "var(--slate-gray)", margin: "4px 0 0 0" }}>
+                    Day-by-day unique session count (IST) for the past {trafficRange === "7d" ? "7 days" : "30 days"}.
+                  </p>
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                   <div
                     style={{
-                      width: "80px",
-                      height: "80px",
-                      borderRadius: "50%",
-                      backgroundColor: "rgba(207, 69, 0, 0.08)",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      color: "var(--signal-orange)",
+                      display: "inline-flex",
+                      backgroundColor: "var(--canvas-cream)",
+                      padding: "4px",
+                      borderRadius: "999px",
+                      border: "1px solid rgba(20, 20, 19, 0.08)",
                     }}
                   >
-                    <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" strokeWidth="2">
-                      <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-                      <circle cx="9" cy="7" r="4" />
-                      <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-                      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-                    </svg>
+                    <button
+                      type="button"
+                      onClick={() => setTrafficRange("7d")}
+                      style={{
+                        padding: "7px 16px",
+                        borderRadius: "999px",
+                        border: "none",
+                        cursor: "pointer",
+                        fontSize: "0.8125rem",
+                        fontWeight: 700,
+                        backgroundColor: trafficRange === "7d" ? "var(--ink-black)" : "transparent",
+                        color: trafficRange === "7d" ? "var(--white)" : "var(--slate-gray)",
+                        transition: "all 0.15s ease",
+                      }}
+                    >
+                      7 Days
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTrafficRange("30d")}
+                      style={{
+                        padding: "7px 16px",
+                        borderRadius: "999px",
+                        border: "none",
+                        cursor: "pointer",
+                        fontSize: "0.8125rem",
+                        fontWeight: 700,
+                        backgroundColor: trafficRange === "30d" ? "var(--ink-black)" : "transparent",
+                        color: trafficRange === "30d" ? "var(--white)" : "var(--slate-gray)",
+                        transition: "all 0.15s ease",
+                      }}
+                    >
+                      1 Month (30 Days)
+                    </button>
                   </div>
-                  <div>
-                    <div style={{ fontSize: "3rem", fontWeight: 700, color: "var(--ink-black)", lineHeight: 1 }}>
-                      {visitorCount !== null ? visitorCount : "—"}
-                    </div>
-                    <div style={{ fontSize: "0.875rem", color: "var(--slate-gray)", marginTop: "4px" }}>
-                      Unique Session Visitors
-                    </div>
-                  </div>
+
+                  <button
+                    type="button"
+                    onClick={fetchStats}
+                    className="btn btn-secondary"
+                    style={{ padding: "7px 14px", fontSize: "0.8125rem" }}
+                  >
+                    Refresh
+                  </button>
                 </div>
+              </div>
+
+              {isLoadingStats ? (
+                <p style={{ color: "var(--slate-gray)", padding: "24px 0" }}>Loading daily visitor history...</p>
+              ) : activeSeries.length === 0 ? (
+                <p style={{ color: "var(--slate-gray)", padding: "24px 0" }}>No daily visitor records yet.</p>
+              ) : (
+                <>
+                  {/* Bar Chart */}
+                  <div
+                    style={{
+                      backgroundColor: "var(--white)",
+                      borderRadius: "16px",
+                      border: "1px solid rgba(20, 20, 19, 0.06)",
+                      padding: "20px 16px 14px",
+                      marginBottom: "24px",
+                      overflowX: "auto",
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "flex-end",
+                        gap: trafficRange === "7d" ? "14px" : "6px",
+                        height: "190px",
+                        minWidth: trafficRange === "30d" ? "580px" : "100%",
+                        paddingTop: "24px",
+                      }}
+                    >
+                      {activeSeries.map((day, idx) => {
+                        const heightPct = day.count > 0 ? Math.max((day.count / maxSeriesCount) * 100, 6) : 3;
+                        const isToday = idx === activeSeries.length - 1;
+                        const showLabel =
+                          trafficRange === "7d" ||
+                          idx === 0 ||
+                          idx === activeSeries.length - 1 ||
+                          idx % 5 === 0;
+
+                        return (
+                          <div
+                            key={day.date}
+                            title={`${formatShortDate(day.date)} (${formatWeekday(day.date)}): ${day.count} visitor${day.count === 1 ? "" : "s"}`}
+                            style={{
+                              flex: 1,
+                              display: "flex",
+                              flexDirection: "column",
+                              alignItems: "center",
+                              height: "100%",
+                              justifyContent: "flex-end",
+                              minWidth: trafficRange === "7d" ? "36px" : "12px",
+                            }}
+                          >
+                            <span
+                              style={{
+                                fontSize: trafficRange === "7d" ? "0.75rem" : "0.65rem",
+                                fontWeight: 700,
+                                color: day.count > 0 ? "var(--ink-black)" : "var(--slate-gray)",
+                                marginBottom: "6px",
+                                opacity: trafficRange === "7d" || day.count > 0 ? 1 : 0.45,
+                              }}
+                            >
+                              {day.count}
+                            </span>
+                            <div
+                              style={{
+                                width: "100%",
+                                maxWidth: trafficRange === "7d" ? "44px" : "18px",
+                                height: `${heightPct}%`,
+                                borderRadius: "6px 6px 2px 2px",
+                                backgroundColor: isToday
+                                  ? "var(--signal-orange)"
+                                  : day.count > 0
+                                  ? "var(--ink-black)"
+                                  : "rgba(20, 20, 19, 0.1)",
+                                transition: "height 0.25s ease",
+                              }}
+                            />
+                            <span
+                              style={{
+                                marginTop: "8px",
+                                fontSize: "0.6875rem",
+                                color: isToday ? "var(--signal-orange)" : "var(--slate-gray)",
+                                fontWeight: isToday ? 700 : 500,
+                                whiteSpace: "nowrap",
+                                visibility: showLabel ? "visible" : "hidden",
+                              }}
+                            >
+                              {isToday ? "Today" : formatShortDate(day.date)}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Day-by-Day Table (Newest First) */}
+                  <div
+                    style={{
+                      maxHeight: "320px",
+                      overflowY: "auto",
+                      borderRadius: "12px",
+                      border: "1px solid rgba(20, 20, 19, 0.08)",
+                      backgroundColor: "var(--white)",
+                    }}
+                  >
+                    <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left" }}>
+                      <thead style={{ position: "sticky", top: 0, backgroundColor: "var(--canvas-cream)", zIndex: 1 }}>
+                        <tr style={{ borderBottom: "1px solid rgba(20, 20, 19, 0.08)" }}>
+                          <th style={{ padding: "12px 16px", fontSize: "0.75rem", fontWeight: 700, color: "var(--slate-gray)", textTransform: "uppercase" }}>Date</th>
+                          <th style={{ padding: "12px 16px", fontSize: "0.75rem", fontWeight: 700, color: "var(--slate-gray)", textTransform: "uppercase" }}>Day</th>
+                          <th style={{ padding: "12px 16px", fontSize: "0.75rem", fontWeight: 700, color: "var(--slate-gray)", textTransform: "uppercase" }}>Visitors</th>
+                          <th style={{ padding: "12px 16px", fontSize: "0.75rem", fontWeight: 700, color: "var(--slate-gray)", textTransform: "uppercase", width: "40%" }}>Share</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[...activeSeries].reverse().map((day, idx) => {
+                          const barWidth = day.count > 0 ? Math.max((day.count / maxSeriesCount) * 100, 4) : 0;
+                          const isToday = idx === 0;
+                          return (
+                            <tr key={day.date} style={{ borderBottom: "1px solid rgba(20, 20, 19, 0.05)" }}>
+                              <td style={{ padding: "10px 16px", fontSize: "0.875rem", fontWeight: isToday ? 700 : 500, color: "var(--ink-black)" }}>
+                                {formatShortDate(day.date)} {isToday && <span style={{ color: "var(--signal-orange)", fontSize: "0.75rem" }}>(Today)</span>}
+                              </td>
+                              <td style={{ padding: "10px 16px", fontSize: "0.875rem", color: "var(--slate-gray)" }}>
+                                {formatWeekday(day.date)}
+                              </td>
+                              <td style={{ padding: "10px 16px", fontSize: "0.9375rem", fontWeight: 700, color: day.count > 0 ? "var(--ink-black)" : "var(--slate-gray)" }}>
+                                {day.count}
+                              </td>
+                              <td style={{ padding: "10px 16px" }}>
+                                <div style={{ width: "100%", height: "8px", borderRadius: "999px", backgroundColor: "rgba(20, 20, 19, 0.06)", overflow: "hidden" }}>
+                                  <div
+                                    style={{
+                                      width: `${barWidth}%`,
+                                      height: "100%",
+                                      borderRadius: "999px",
+                                      backgroundColor: isToday ? "var(--signal-orange)" : "var(--ink-black)",
+                                    }}
+                                  />
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
 
               <div
                 style={{
-                  marginTop: "32px",
-                  paddingTop: "24px",
+                  marginTop: "20px",
+                  paddingTop: "16px",
                   borderTop: "1px solid rgba(20, 20, 19, 0.08)",
-                  fontSize: "0.875rem",
+                  fontSize: "0.8125rem",
                   color: "var(--slate-gray)",
                   lineHeight: 1.5,
                 }}
               >
-                <strong>How it works:</strong> Page hits are recorded client-side on layout loading. To prevent counting browser refreshes and sub-page navigations, the site uses standard session tracking.
+                <strong>How it works:</strong> Unique session hits are logged once per browser session into MongoDB (`stats` for all-time total and `daily_visitors` per IST calendar date). Historical days prior to enabling daily tracking appear as `0`.
               </div>
             </div>
           </div>
@@ -1426,6 +1878,206 @@ export default function AdminPortal() {
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 4: CUSTOMER INQUIRIES */}
+        {activeTab === "inquiries" && (
+          <div style={{ animation: "fadeIn 0.3s ease-in-out" }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "12px",
+                marginBottom: "24px",
+              }}
+            >
+              <div>
+                <h3 style={{ fontSize: "1.25rem", fontWeight: 700, margin: 0 }}>Customer Project Inquiries</h3>
+                <p style={{ fontSize: "0.875rem", color: "var(--slate-gray)", margin: "4px 0 0 0" }}>
+                  Messages submitted through the Contact page, stored in MongoDB.
+                </p>
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                {["all", "new", "contacted", "resolved"].map((statusKey) => (
+                  <button
+                    key={statusKey}
+                    type="button"
+                    onClick={() => setInquiryFilter(statusKey)}
+                    style={{
+                      padding: "7px 14px",
+                      borderRadius: "999px",
+                      border: "1px solid rgba(20, 20, 19, 0.12)",
+                      cursor: "pointer",
+                      fontSize: "0.8125rem",
+                      fontWeight: 700,
+                      textTransform: "capitalize",
+                      backgroundColor: inquiryFilter === statusKey ? "var(--ink-black)" : "var(--white)",
+                      color: inquiryFilter === statusKey ? "var(--white)" : "var(--slate-gray)",
+                    }}
+                  >
+                    {statusKey}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={fetchInquiries}
+                  className="btn btn-secondary"
+                  style={{ padding: "7px 14px", fontSize: "0.8125rem" }}
+                >
+                  Refresh
+                </button>
+              </div>
+            </div>
+
+            {inquirySuccessMsg && (
+              <div style={{ backgroundColor: "rgba(56, 96, 190, 0.1)", border: "1px solid var(--link-blue)", color: "var(--link-blue)", padding: "12px", borderRadius: "8px", marginBottom: "20px" }}>
+                {inquirySuccessMsg}
+              </div>
+            )}
+            {inquiryErrorMsg && (
+              <div style={{ backgroundColor: "rgba(207, 69, 0, 0.1)", border: "1px solid var(--signal-orange)", color: "var(--signal-orange)", padding: "12px", borderRadius: "8px", marginBottom: "20px" }}>
+                {inquiryErrorMsg}
+              </div>
+            )}
+
+            {isLoadingInquiries ? (
+              <p style={{ color: "var(--slate-gray)" }}>Loading customer inquiries...</p>
+            ) : filteredInquiries.length === 0 ? (
+              <div
+                style={{
+                  backgroundColor: "var(--lifted-cream)",
+                  padding: "48px 24px",
+                  borderRadius: "20px",
+                  border: "1px solid rgba(20, 20, 19, 0.08)",
+                  textAlign: "center",
+                  color: "var(--slate-gray)",
+                }}
+              >
+                No {inquiryFilter === "all" ? "" : `${inquiryFilter} `}inquiries found.
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+                {filteredInquiries.map((inq) => {
+                  const statusColor =
+                    inq.status === "new"
+                      ? "var(--signal-orange)"
+                      : inq.status === "contacted"
+                      ? "var(--link-blue)"
+                      : "#1F7A4D";
+
+                  return (
+                    <div
+                      key={inq.id}
+                      style={{
+                        backgroundColor: "var(--lifted-cream)",
+                        padding: "24px",
+                        borderRadius: "20px",
+                        border: "1px solid rgba(20, 20, 19, 0.08)",
+                        boxShadow: "var(--shadow-level-1)",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "flex-start",
+                          flexWrap: "wrap",
+                          gap: "12px",
+                          marginBottom: "14px",
+                        }}
+                      >
+                        <div>
+                          <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                            <h4 style={{ margin: 0, fontSize: "1.125rem", fontWeight: 700, color: "var(--ink-black)" }}>
+                              {inq.name}
+                            </h4>
+                            <span
+                              style={{
+                                fontSize: "0.7rem",
+                                fontWeight: 700,
+                                textTransform: "uppercase",
+                                letterSpacing: "0.05em",
+                                padding: "3px 10px",
+                                borderRadius: "999px",
+                                color: "var(--white)",
+                                backgroundColor: statusColor,
+                              }}
+                            >
+                              {inq.status}
+                            </span>
+                          </div>
+                          <div style={{ display: "flex", gap: "16px", flexWrap: "wrap", marginTop: "6px", fontSize: "0.875rem", color: "var(--slate-gray)" }}>
+                            <a href={`mailto:${inq.email}`} style={{ color: "var(--link-blue)", textDecoration: "none", fontWeight: 500 }}>
+                              {inq.email}
+                            </a>
+                            <a href={`tel:${inq.phone}`} style={{ color: "var(--ink-black)", textDecoration: "none", fontWeight: 500 }}>
+                              {inq.phone}
+                            </a>
+                            <span>Submitted: {formatDateTimeIST(inq.createdAt)}</span>
+                          </div>
+                        </div>
+
+                        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                          <select
+                            aria-label={`Status for ${inq.name}`}
+                            value={inq.status}
+                            onChange={(e) => handleUpdateInquiryStatus(inq.id, e.target.value)}
+                            style={{
+                              padding: "7px 12px",
+                              borderRadius: "8px",
+                              border: "1px solid rgba(20, 20, 19, 0.15)",
+                              backgroundColor: "var(--white)",
+                              fontSize: "0.8125rem",
+                              fontWeight: 600,
+                              cursor: "pointer",
+                            }}
+                          >
+                            <option value="new">New</option>
+                            <option value="contacted">Contacted</option>
+                            <option value="resolved">Resolved</option>
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteInquiry(inq.id)}
+                            style={{
+                              border: "1px solid var(--signal-orange)",
+                              backgroundColor: "transparent",
+                              color: "var(--signal-orange)",
+                              fontWeight: 700,
+                              fontSize: "0.8125rem",
+                              padding: "7px 12px",
+                              borderRadius: "8px",
+                              cursor: "pointer",
+                            }}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+
+                      <div
+                        style={{
+                          backgroundColor: "var(--white)",
+                          padding: "16px",
+                          borderRadius: "12px",
+                          border: "1px solid rgba(20, 20, 19, 0.06)",
+                          fontSize: "0.9375rem",
+                          lineHeight: 1.6,
+                          color: "var(--charcoal)",
+                          whiteSpace: "pre-wrap",
+                        }}
+                      >
+                        {inq.message}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
